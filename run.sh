@@ -28,6 +28,9 @@ export VICTORY_ASK_REUSE_MS=${VICTORY_ASK_REUSE_MS:-200}
 export VICTORY_OUTPUT=${VICTORY_OUTPUT-1280x720} VICTORY_BVH_BUILDER=${VICTORY_BVH_BUILDER-1} VICTORY_FRAME_INTERVAL_MS=${VICTORY_FRAME_INTERVAL_MS-16.667}
 export VICTORY_SKIP_BREAKS=${VICTORY_SKIP_BREAKS-0x4da6315}   # a debug break in v1.0.2.1 (offset from the image base)
 
+# The shim: memfd for private mappings >= ANON_SHIM_MEMFD MB, so the GPU imports them as udmabuf (pinned once)
+# instead of userptr (walked by the kernel at every submission). 0: off. 64 breaks the game at start.
+export ANON_SHIM_MEMFD=${ANON_SHIM_MEMFD-128}
 [ "${SHIM:-1}" = 1 ] && [ -f "$R/tools/anon-shim/libanon-shim.so" ] && export LD_PRELOAD="$R/tools/anon-shim/libanon-shim.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
 # Virtual pad presses A every 10 s until the world draws (AUTOA=0: off). Needs write access to /dev/uinput.

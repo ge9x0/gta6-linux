@@ -62,13 +62,80 @@ static void note(int fd) {
   pthread_mutex_unlock(&lk);
 }
 
+/* 3. ANON_SHIM_MEMFD=<MB> (off by default): private anonymous mappings of at least
+ *    that many MB (Wine's reservations for title memory) are made shared mappings of
+ *    a memfd of their own, so the GPU's imports of them take the udmabuf path above.
+ *    A later fixed anonymous mapping or munmap over part of one (Wine decommitting or
+ *    releasing) punches that part out of the memfd so its pages are freed. */
+struct conv { uintptr_t a, e; int fd; };
+static struct conv convs[4096]; static size_t nconv;
+static int (*real_munmap)(void *, size_t);
+
+static size_t memfd_min(void) {
+  static long v = -1;
+  if (v < 0) { const char *e = getenv("ANON_SHIM_MEMFD"); v = e ? atol(e) : 0; }
+  return (size_t)v << 20;
+}
+
+static size_t memfd_max(void) {
+  static long v = -1;
+  if (v < 0) { const char *e = getenv("ANON_SHIM_MEMFD_MAX"); v = e ? atol(e) : 4096; }
+  return (size_t)v << 20;
+}
+
+/* Frees the converted pages under [a, e) (they are about to be replaced or unmapped). */
+static void punch(uintptr_t a, uintptr_t e) {
+  pthread_mutex_lock(&lk);
+  for (size_t k = 0; k < nconv; k++) {
+    uintptr_t s = a > convs[k].a ? a : convs[k].a, t = e < convs[k].e ? e : convs[k].e;
+    if (s >= t) continue;
+    fallocate(convs[k].fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)(s - convs[k].a), (off_t)(t - s));
+    if (s == convs[k].a && t == convs[k].e) { convs[k] = convs[--nconv]; k--; }
+  }
+  pthread_mutex_unlock(&lk);
+}
+
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   if (!real_mmap) real_mmap = dlsym(RTLD_NEXT, "mmap");
+  size_t min = memfd_min();
+  if (min && fd < 0 && (flags & MAP_ANONYMOUS)) {
+    if (flags & MAP_FIXED) punch((uintptr_t)addr, (uintptr_t)addr + len);
+    if ((flags & MAP_PRIVATE) && len >= min && len <= memfd_max() && !(prot & PROT_EXEC) && (prot != PROT_NONE || getenv("ANON_SHIM_MEMFD_NONE")) && nconv < 4096) {
+      int m = memfd_create("title", MFD_CLOEXEC);
+      if (m >= 0 && ftruncate(m, (off_t)len) == 0) {
+        int fl = (flags & ~(MAP_PRIVATE | MAP_ANONYMOUS)) | MAP_SHARED;
+        void *r = real_mmap(addr, len, prot, fl, m, 0);
+        if (r != MAP_FAILED) {
+          int d = fcntl(m, F_DUPFD_CLOEXEC, 1000);
+          close(m);
+          if (d >= 0) {
+            note(d);
+            pthread_mutex_lock(&lk);
+            convs[nconv].a = (uintptr_t)r; convs[nconv].e = (uintptr_t)r + len; convs[nconv].fd = d; nconv++;
+            pthread_mutex_unlock(&lk);
+          }
+          static unsigned long n, bytes; n++; bytes += len;
+          if (getenv("ANON_SHIM_SAY") && (n <= 8 || (n & (n - 1)) == 0)) {
+            char b[128]; int l = snprintf(b, sizeof b, "anon-shim: memfd mapping #%lu %zuM (total %luM)\n", n, len >> 20, bytes >> 20);
+            write(2, b, l);
+          }
+          return r;
+        }
+      }
+      if (m >= 0) close(m);
+    }
+  }
   void *r = real_mmap(addr, len, prot, flags, fd, off);
   if (r != MAP_FAILED && fd >= 0 && (flags & MAP_SHARED) && on()) note(fd);
   return r;
 }
 void *mmap64(void *addr, size_t len, int prot, int flags, int fd, off_t off) __attribute__((alias("mmap")));
+
+int munmap(void *addr, size_t len) {
+  if (!real_munmap) real_munmap = dlsym(RTLD_NEXT, "munmap");
+  if (memfd_min()) punch((uintptr_t)addr, (uintptr_t)addr + len);
+  return real_munmap(addr, len);
+}
 
 /* The vma holding [p, e): its memfd's fd and the file offset of p. */
 static int find(uintptr_t p, uintptr_t e, int *mfd, off_t *off) {
