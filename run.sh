@@ -22,10 +22,16 @@ export VICTORY_JOIN_PARTS=${VICTORY_JOIN_PARTS:-8} VICTORY_UPLOAD_AHEAD=${VICTOR
 export VICTORY_PORT_CONSTANTS=${VICTORY_PORT_CONSTANTS-1} VICTORY_PORT_DESCRIPTORS=${VICTORY_PORT_DESCRIPTORS-1} VICTORY_PORT_CBV=${VICTORY_PORT_CBV-1}
 export VICTORY_PORT_GUARD=${VICTORY_PORT_GUARD-1} VICTORY_PORT_JOURNAL=${VICTORY_PORT_JOURNAL-1}
 
-# Linux settings: title memory in place (amdgpu userptr, needs the shim), RT on, 720p
-export VICTORY_INPLACE=${VICTORY_INPLACE:-2} VICTORY_INPLACE_VIEWS=${VICTORY_INPLACE_VIEWS:-1} VICTORY_INPLACE_MB=${VICTORY_INPLACE_MB:-8192}
+# Linux settings: title memory in place (needs the shim), RT on, 1080p (Series S profile below)
+export VICTORY_INPLACE=${VICTORY_INPLACE:-1} VICTORY_INPLACE_VIEWS=${VICTORY_INPLACE_VIEWS:-1} VICTORY_INPLACE_MB=${VICTORY_INPLACE_MB:-8192}
 export VICTORY_ASK_REUSE_MS=${VICTORY_ASK_REUSE_MS:-200}
-export VICTORY_OUTPUT=${VICTORY_OUTPUT-1280x720} VICTORY_BVH_BUILDER=${VICTORY_BVH_BUILDER-1} VICTORY_FRAME_INTERVAL_MS=${VICTORY_FRAME_INTERVAL_MS-16.667}
+export VICTORY_OUTPUT=${VICTORY_OUTPUT-1920x1080} VICTORY_BVH_BUILDER=${VICTORY_BVH_BUILDER-1} VICTORY_FRAME_INTERVAL_MS=${VICTORY_FRAME_INTERVAL_MS-16.667}
+# Loading: texture slots per frame (our option), more card room for textures, fewer card copies of
+# title buffers, pipelines written down (then `victory.exe warm`), converted textures kept on disk,
+# DirectStorage staging floor and overlapped reads.
+export VICTORY_TEXTURE_SLOTS=${VICTORY_TEXTURE_SLOTS-16384} VICTORY_TEXTURE_ROOM_PERCENT=${VICTORY_TEXTURE_ROOM_PERCENT-97} VICTORY_CARD_BUFFERS_MB=${VICTORY_CARD_BUFFERS_MB-128}
+export VICTORY_PIPELINE_BOOK=${VICTORY_PIPELINE_BOOK-1} VICTORY_TEXTURE_STORE=${VICTORY_TEXTURE_STORE-1}
+export VICTORY_DSTORAGE_STAGING_MB=${VICTORY_DSTORAGE_STAGING_MB-256} VICTORY_DSTORAGE_IO=${VICTORY_DSTORAGE_IO-overlapped}
 export VICTORY_SKIP_BREAKS=${VICTORY_SKIP_BREAKS-0x4da6315}   # a debug break in v1.0.2.1 (offset from the image base)
 
 # The shim: memfd for private mappings >= ANON_SHIM_MEMFD MB, so the GPU imports them as udmabuf (pinned once)
@@ -42,8 +48,9 @@ if [ "${AUTOA:-1}" = 1 ]; then
     done ) &
 fi
 
-# GS=1: gamescope, 720p upscaled with FSR to the screen (GS_OW x GS_OH @ GS_HZ)
-GSC=""; [ "${GS:-0}" = 1 ] && GSC="gamescope -w ${GS_W:-1280} -h ${GS_H:-720} -W ${GS_OW:-2560} -H ${GS_OH:-1440} -r ${GS_HZ:-165} -F fsr -f --"
+# GS=1 (default): gamescope, 1080p upscaled with FSR to the screen (GS_OW x GS_OH @ GS_HZ), MangoHud (MANGO=0: off)
+for g in $(pgrep -x gamescope); do kill -9 $g; done 2>/dev/null   # a window left by a crashed run
+GSC=""; [ "${GS:-1}" = 1 ] && GSC="gamescope -w ${GS_W:-1920} -h ${GS_H:-1080} -W ${GS_OW:-2560} -H ${GS_OH:-1440} -r ${GS_HZ:-165} -F fsr $([ "${MANGO:-1}" = 1 ] && echo --mangoapp) -f --"
 cd "$DATA"
-timeout "${2:-86400}" $GSC "$WINE" "$VBIN" run "Z:${GAME_DIR//\//\\}\\game_scarlett_master.exe" --execute --console ${CONSOLE:-series-x} > "$R/out/$N.log" 2>&1
+timeout "${2:-86400}" $GSC "$WINE" "$VBIN" run "Z:${GAME_DIR//\//\\}\\game_scarlett_master.exe" --execute --console ${CONSOLE:-series-s} > "$R/out/$N.log" 2>&1
 echo "exit=$?  log: $R/out/$N.log"

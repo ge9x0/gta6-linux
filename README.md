@@ -19,6 +19,29 @@ Test machine: Fedora (kernel 7.3), Ryzen 5 5600X, RX 7700 XT 12 GB, 32 GB RAM, G
   - Seen in 4 of about 20 runs today, almost always in the first scene after the intro.
   - Once a run gets past that scene, it usually stays up: one run lasted over 2 hours.
 
+## Update (2026-11-27)
+
+Upstream `avatarmanz/VIctory-7900XTX` returns 404 since 2026-11-27. The `linux` branch of the fork holds the last upstream state (2026-11-26) plus the Linux work below.
+
+**Defaults in `run.sh` now:** Series S profile, RT on, 1080p upscaled with FSR to 1440p in gamescope, and the MangoHud overlay. Measured in the world: 6–8 fps, no crashes in about 2 hours of play.
+
+- **Series S fits a 12 GB card.**
+  - With the Series X profile and RT on, the card filled up: 10–11 GB used, 30 passes with no room for textures, and 1.9 GB of textures alive.
+  - With Series S: 3.3 GB of textures alive and 0 passes without room.
+- **New Wine HLSL fixes** (same kind as the card compare fix):
+  - *Ambient stand-in light:* vkd3d-shader has no `GetDimensions` on `RWTexture2D<float3>`, so this shader never compiled. Interiors were too dark.
+  - *Series S two-plane composer:* its root signature could not be read from the shader, which gave a black screen with `--console series-s`.
+- **Loading:**
+  - `VICTORY_TEXTURE_SLOTS` (new; upstream fixed it at 4096): due texture slots per frame.
+  - `VICTORY_CARD_BUFFERS_MB=128` and `VICTORY_TEXTURE_ROOM_PERCENT=97`: more card memory for textures.
+  - `VICTORY_PIPELINE_BOOK=1`, then `victory.exe shaders` and `victory.exe warm` offline: pipelines are ready before a draw needs them. `shaders` translated 25,790 shaders here. 195 do not translate; they are tessellation and geometry programs, and play has not asked for them.
+- **Game settings** (`storage/settings/settings.xml`, edit while the game is closed):
+  - `maxTexUpgradesPerFrame` from 5 to 40: the title's own limit on texture upgrades per frame, which is tight at a few fps.
+  - `rtDynamicShadows=false`: RT dynamic shadows off in the game, while the emulator still builds the RT structures.
+- **Open:** device methods `0x1c8` and `0x218` (29 kinds of pipelines the title goes without).
+  - They take precompiled GFX10 code plus a relocation table: the title links its own shaders.
+  - `VICTORY_UNKNOWN_DUMP=<folder>` writes their descriptions for anyone who wants to decode them.
+
 ## What the Linux branch changes
 
 - **Card compare shader for Wine's HLSL compiler.** Wine's compiler (vkd3d-shader) rejects `ByteAddressBuffer` methods. Because of that, the compare shader that runs on the card failed (`0x80004005`, "no host copies in the card's memory"), and 300–600 MB per frame was compared on the CPU instead. `tools/bab2sb.py` rewrote the shader to `StructuredBuffer<uint>`. This was the biggest single fix for textures and lighting.
